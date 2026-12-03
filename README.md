@@ -18,8 +18,8 @@ permissive CORS headers, then copy the URL.
 **4. JS** — Page Settings → Custom Code → Before body tag. Paste
 `webflow-3-script.js` as-is; the module script tags are already in the file.
 
-The pasted file is **minified**: about 33,800 characters against Webflow's
-50,000 limit, leaving roughly 16,200 spare. The `CONFIG` block at the top is kept
+The pasted file is **minified**: about 34,700 characters against Webflow's
+50,000 limit, leaving roughly 15,300 spare. The `CONFIG` block at the top is kept
 exactly as written, so every value is still readable and editable; only the code
 beneath it is compacted. The shaders have their whitespace stripped and the
 JavaScript is run through terser. Nothing about how the code runs changes.
@@ -86,8 +86,9 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Figure beam brightness | `rayIntensity` | `1.10` |
 | Where a beam saturates | `rayGain` (higher = fatter) | `6.50` |
 | Blackness between beams | `rayContrast` (>1 crushes haze) | `1.45` |
-| Beam sample jitter | `rayJitter` (leave at 1) | `1.00` |
-| Beam tidy-up blur | `rayBlur` (low-res texels, 0 = off) | `1.00` |
+| Smoothing along each beam | `raySmoothing` (1 = just closes the gaps, higher = softer) | `2.00` |
+| Smoothing across beams | `rayBlur` (low-res texels, 0 = off) | `1.50` |
+| Grey steps inside the beams | `rayDitherLevels` (more = smoother light) | `32` |
 | Letter beam brightness | `textRayIntensity` | `0.75` |
 | Beams off the chrome itself | `objectRayIntensity` | `0.85` |
 | How hot a pixel must be to emit | `objectRayThreshold` | `0.12` |
@@ -147,6 +148,7 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Slow landing in the corner | `stickyEaseOut` (0 none, 1 arrives at rest) | `0.70` |
 | Toolbar follow on phones | `toolbarEase` (lower = softer) | `0.10` |
 | Extra spin mid-transition | `transitionSpin` (1 = none) | `1.60` |
+| Extra rotations during the transition | `transitionTurns` (whole turns) | `2.00` |
 | Put parked figure on axis | `stickyStraighten` | `1.00` |
 | Parked pitch trim | `stickyRotationX` (radians) | `0.00` |
 | Parked yaw | `stickyRotationY` (radians) | `0.00` |
@@ -523,6 +525,26 @@ At 0 it travels in a straight line.
 `transitionSpin` multiplies the spin during the transition, peaking halfway and
 fading to nothing at both ends. It scales the scroll-driven spin, so the figure
 still speeds up and slows down with your scroll, just more so while it travels.
+On its own it adds little, because scroll spin works out to only about 0.4 of a
+rotation across the shortened transition.
+
+`transitionTurns` adds whole rotations on top, spread over the transition: slow
+leaving the centre, fastest halfway, slow arriving in the corner. They are tied
+to the transition's progress, not to time, so:
+
+- scrolling back up unwinds them exactly, the same way scroll spin reverses;
+- they inherit the fling failsafe, because progress itself is limited by
+  `stickyMaxRate`;
+- they never exceed `scrollBoostMax x transitionSpin` (about 1.8 turns a second
+  at the defaults). On a very fast fling the figure parks first and finishes the
+  remaining turns as a short coast instead of strobing;
+- a whole number lands the figure facing the same way it would have without
+  them. 0 turns them off.
+
+Measured: a steady scroll down added exactly 2.000 turns and scrolling back up
+removed exactly 2.000, with nothing left owed. An instant fling to the bottom
+of the page added the turns at the capped rate and finished about a second
+after parking.
 
 ## Sticky scroll
 
@@ -756,19 +778,47 @@ out toward the edges.
 `textLightFalloff` at `2.00` is effectively flat, so every letterform emits
 equally. Lower it only if you want the outer words to dim.
 
-**`rayJitter` must stay at 1.0.** The march samples the occluder at discrete
-steps, so at anything less than a full step the figure appears as a row of
-ghost silhouettes marching outward from the centre — the same shape repeated
-two dozen times. A full step smears them into a continuum. That trades the
-stepping for noise, which is what `rayBlur` then cleans up: a 3x3 tent run on
-the beam buffer at its own low resolution, far cheaper than widening the tap
-count in the full-resolution composite. Turning `rayBlur` off brings the grain
-back; lowering `rayJitter` brings the ghosts back. They work as a pair.
+### Why the beams are smooth
 
-The ray march uses an ordered offset rather than a random one. Random
-jitter hid the low-resolution banding but sprayed grain through the
-gradient, which the dither then amplified into stray dark dots inside the
-bright cores and light dots out in the black.
+The beams used to look grainy and uneven for four separate reasons, each found by
+measuring rather than by eye:
+
+1. **The beam buffers were 8-bit.** The composite multiplies beam light by
+   `rayGain`, `textRayGain` and `objectRayGain` (up to 22) and then applies
+   `rayContrast`, so one step of an 8-bit value became a visible jump in grey.
+   The beam buffers are now 16-bit float. On a device that cannot render to float
+   they quietly fall back to 8-bit.
+2. **The ray march was jittered.** A 16x16 offset pattern hid the stepping between
+   march samples by turning it into noise, which showed as a faint grid and
+   mottling, enlarged from the 30% buffer. The jitter is gone. A second, cheap
+   pass now averages along each ray across one march step, which joins the samples
+   into a continuous streak with no noise. `raySmoothing` is that pass's length:
+   1 just closes the gaps, 2 (the default) also softens each beam along its
+   length.
+3. **The figure's highlight beams read random specks.** Each ray sample looked
+   up the full-detail render and landed on whatever specular speck happened to be
+   there. It now reads a pre-filtered (mipmapped) copy, so each sample sees the
+   average highlight over its footprint.
+4. **The dither grid was stretched.** On a 2x screen the canvas rendered at 1.75x
+   and the browser stretched it, so every seventh pixel doubled. The dither cell
+   was also 1.75 canvas pixels, so cells alternated between 2 and 1 pixels wide.
+   Your screenshot showed a strong 8-pixel beat in both directions; the reference
+   showed none. The canvas now maps to screen pixels by a whole number (2x on a
+   2x screen, 1.5x on a 3x phone, as before), and the dither cell is rounded to
+   whole pixels. The figure, light and occlusion passes still render at
+   `maxPixelRatio`, so the expensive work is unchanged; only the final
+   composite pass runs at full density.
+
+Separately, the reference keeps fine tone steps inside its beams, while ours
+snapped beam light to the 8 grey levels of `ditherLevels` (beam pixels piled up
+on greys 36, 73 and 146). `rayDitherLevels` gives beam light its own count,
+blended in only where beam light makes up the pixel, so letters, figure and
+background keep `ditherLevels`. Measured dot-to-gap contrast inside beams went
+from 1.65x the local brightness to 1.27x, against 1.14x in the reference.
+
+`rayBlur` softens across the beams: it is a small blur on the beam buffer at
+its own low resolution, cheap compared with doing the same in the
+full-resolution composite.
 
 ## Motion
 
@@ -830,7 +880,10 @@ Each of these is independent. Work down the list until the scroll is clean.
    Setting 30 is very noticeable in cost and barely noticeable to look at.
 3. **`maxPixelRatio`** (1.75). On a 2x display this is the difference between
    rendering 1.75x and 1.25x the CSS pixels in each direction — roughly double
-   the fill rate. This is the biggest single number in the file.
+   the fill rate. This is the biggest single number in the file. It sets the
+   resolution of the figure, light and occlusion passes. The final composite
+   always runs at a whole fraction of the screen's density (2x on a 2x screen),
+   so the dither lands on exact pixels.
 4. **`glass`**. Any value above 0 makes three.js run an extra transmission
    render plus a mipmap chain every frame. To find out what it costs you, set
    `ditherHero.set({glass: 0})` in the console and watch the scroll. If that
