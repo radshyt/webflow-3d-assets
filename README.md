@@ -18,8 +18,8 @@ permissive CORS headers, then copy the URL.
 **4. JS** — Page Settings → Custom Code → Before body tag. Paste
 `webflow-3-script.js` as-is; the module script tags are already in the file.
 
-The pasted file is **minified**: about 34,700 characters against Webflow's
-50,000 limit, leaving roughly 15,300 spare. The `CONFIG` block at the top is kept
+The pasted file is **minified**: about 35,300 characters against Webflow's
+50,000 limit, leaving roughly 14,700 spare. The `CONFIG` block at the top is kept
 exactly as written, so every value is still readable and editable; only the code
 beneath it is compacted. The shaders have their whitespace stripped and the
 JavaScript is run through terser. Nothing about how the code runs changes.
@@ -86,7 +86,7 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Figure beam brightness | `rayIntensity` | `1.10` |
 | Where a beam saturates | `rayGain` (higher = fatter) | `6.50` |
 | Blackness between beams | `rayContrast` (>1 crushes haze) | `1.45` |
-| Smoothing along each beam | `raySmoothing` (1 = just closes the gaps, higher = softer) | `2.00` |
+| Smoothing along each beam | `raySmoothing` (1 = just closes the gaps, higher = softer) | `1.00` |
 | Smoothing across beams | `rayBlur` (low-res texels, 0 = off) | `1.50` |
 | Grey steps inside the beams | `rayDitherLevels` (more = smoother light) | `32` |
 | Letter beam brightness | `textRayIntensity` | `0.75` |
@@ -107,6 +107,8 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Figure height in portrait | `portraitModelOffsetY` | `0.15` |
 | Headline width in portrait | `portraitTextFitWidth` | `1.00` |
 | Headline drop in portrait | `portraitTextOffsetY` (corner layout off) | `-0.32` |
+| Headline left/right | `textOffsetX` (fraction of width, minus = left) | `-0.003` |
+| Headline left/right in portrait | `portraitTextOffsetX` | `-0.003` |
 | Stack one word per line | `portraitStack` | `true` |
 | Portrait figure nudge | `portraitModelOffsetX` / `Y` | `0.00` |
 
@@ -535,16 +537,74 @@ to the transition's progress, not to time, so:
 - scrolling back up unwinds them exactly, the same way scroll spin reverses;
 - they inherit the fling failsafe, because progress itself is limited by
   `stickyMaxRate`;
-- they never exceed `scrollBoostMax x transitionSpin` (about 1.8 turns a second
-  at the defaults). On a very fast fling the figure parks first and finishes the
-  remaining turns as a short coast instead of strobing;
-- a whole number lands the figure facing the same way it would have without
-  them. 0 turns them off.
+- they stop the instant the transition stops. Once the figure is parked (or
+  back home) the spin is exactly what it was before this setting existed;
+- their speed is capped at 36 radians a second, a tenth of a turn per frame at
+  60fps, so a fast fling cannot strobe. Anything above the cap is dropped, not
+  carried over. On a fast scroll you get slightly fewer than the full number
+  of turns rather than a burst of spin after the figure parks;
+- 0 turns them off.
 
-Measured: a steady scroll down added exactly 2.000 turns and scrolling back up
-removed exactly 2.000, with nothing left owed. An instant fling to the bottom
-of the page added the turns at the capped rate and finished about a second
-after parking.
+An earlier version carried the capped excess over and finished it after the
+transition, which made the parked figure spin at about 2 turns a second for a
+moment. Measured over an identical scripted scroll, spin after parking is now
+0.28 turns a second against 0.29 in the version before this setting existed
+(2.07 in the carry-over version), and 0.05 after returning against 0.05 (1.83).
+
+A steady scroll down adds exactly 2.000 turns, and scrolling back up removes
+exactly 2.000.
+
+## Loading sequence
+
+The page comes up in two stages, both timed on the script's own frame clock:
+
+1. **0-700ms:** the figure fades in on its own, with its backlight and highlight
+   beams. No letters anywhere: not around it, and not seen through the glass.
+2. **700-1400ms:** the headline and the letter beams fade in. The letters seen
+   through the glass come up at the same rate as the letters around it, because
+   both are drawn by WebGL.
+
+Previously the figure and the headline faded in together, so while both were
+partly transparent the letters showed through the figure. The figure's fade was
+also a CSS transition on the browser's compositor clock while the rest ran on
+the script's clock. A stall on the first frames (shader compilation, typically)
+could put the two out of step. Both stages now run on one clock, so the letters
+cannot start before the figure is at full opacity.
+
+Tested with a controlled clock stepped 70ms at a time: no letter pixel brighter
+than 120 in the first 700ms; letters reach full brightness at 1400ms. After the
+sequence, the frames are pixel-identical to the previous version.
+
+The stage's CSS fade (`.dh-stage` opacity transition in block 2) is overridden
+by the script; leave it in place. It still applies if the model fails to load
+or the visitor prefers reduced motion, in which case everything shows at once.
+
+## Model file
+
+The embed points at `dyno-lite.glb`: 65,948 triangles and 1.7 MB, against
+131,898 and 3.3 MB for `dyno.glb`. In the same frozen pose about 4% of pixels
+differ, mostly where the coarser facets catch reflections slightly more
+sharply. Because the headline now waits for the figure, the download time
+decides when the text appears, so halving it matters.
+
+`data-model` in the embed (block 1) overrides `modelUrl` in the script; change
+the embed to swap models. `dyno.glb` can stay in the repository. Nothing loads
+it unless a URL points at it.
+
+## Headline centring
+
+Each line used to be centred on its width including the letter-spacing the
+browser adds after the last letter. With negative tracking that phantom space
+pulled the centre point left of the letters, so the ink sat half a
+tracking-width to the right (9px on a 1280px-wide test, about 0.6% of the width
+on your site). That is now compensated for, for any font and any tracking.
+
+`textOffsetX` (and `portraitTextOffsetX`) then trims the optical centre, the
+same way `modelOffsetX` does for the figure. It is a fraction of the width;
+negative moves left. Italic letters lean right at the top, so they can read off
+centre even when their ink box is centred. Measured from your recording, the
+ink box sat 0.9% right of centre; the centring fix accounts for about 0.6% and
+the default `-0.003` for the rest.
 
 ## Sticky scroll
 
@@ -793,8 +853,19 @@ measuring rather than by eye:
    mottling, enlarged from the 30% buffer. The jitter is gone. A second, cheap
    pass now averages along each ray across one march step, which joins the samples
    into a continuous streak with no noise. `raySmoothing` is that pass's length:
-   1 just closes the gaps, 2 (the default) also softens each beam along its
+   1 (the default) just closes the gaps; higher softens each beam along its
    length.
+
+   The samples are spaced **geometrically**: each one is a fixed fraction closer
+   to the light centre than the last, not a fixed distance. With even spacing
+   the gaps between samples taken near the light source were wider than the
+   averaging pass could bridge, so light leaving a bright source near the centre
+   (the highlights at the mouth) came out as a row of beads with dark patches
+   across the beam. With geometric spacing every gap is the same proportion of
+   its distance, so one averaging pass closes all of them exactly. Measured on a
+   synthetic source of small bright spots near the centre, ripple along the beam
+   fell from 0.022 to 0.014 at desktop's 40 samples and from 0.079 to 0.020 at
+   mobile's 20, with total beam brightness within 2-3% of before.
 3. **The figure's highlight beams read random specks.** Each ray sample looked
    up the full-detail render and landed on whatever specular speck happened to be
    there. It now reads a pre-filtered (mipmapped) copy, so each sample sees the
