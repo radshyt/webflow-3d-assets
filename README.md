@@ -18,8 +18,8 @@ permissive CORS headers, then copy the URL.
 **4. JS** — Page Settings → Custom Code → Before body tag. Paste
 `webflow-3-script.js` as-is; the module script tags are already in the file.
 
-The pasted file is **minified**: about 35,300 characters against Webflow's
-50,000 limit, leaving roughly 14,700 spare. The `CONFIG` block at the top is kept
+The pasted file is **minified**: about 37,300 characters against Webflow's
+50,000 limit, leaving roughly 12,700 spare. The `CONFIG` block at the top is kept
 exactly as written, so every value is still readable and editable; only the code
 beneath it is compacted. The shaders have their whitespace stripped and the
 JavaScript is run through terser. Nothing about how the code runs changes.
@@ -115,6 +115,9 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Portrait beam scale | `portraitBeamScale` | `0.30` |
 
 | Wake-up distance | `activateMargin` | `'75%'` |
+| When the first word starts | `introTextDelay` (seconds after the figure begins) | `0.25` |
+| Gap between words | `introWordStagger` (seconds) | `0.12` |
+| How long each word takes | `introWordDuration` (seconds) | `0.90` |
 | Bottom edge roll-off | `bottomFade` (fraction of height) | `0.18` |
 | Letter beam saturation | `textRayGain` | `7.00` |
 | Damp letter beams at centre | `textRayInner` | `0.26` |
@@ -479,6 +482,21 @@ one step. Tested by changing the visible height by 80px in one step while
 docked: the figure glides to the same clearance from the new bottom edge in both
 directions, and the canvas itself does not move or resize.
 
+**Firefox for iOS.** Firefox (and other iOS browsers that embed a plain web view)
+reports no "large viewport" height, so at load the frame is pinned to the
+toolbar-visible height. When its toolbar collapses, the visible area grows past
+that frame. The parked figure used to stay where it was, about 135 CSS px above
+the new bottom edge. Now the WebGL canvas extends below the frame when that
+happens (it only grows, so a toolbar bouncing back doesn't reallocate it again),
+and the projection extends with it. The hero's layout, the headline and every
+size stay exactly as they were. The parked figure follows the true visible
+bottom with the same `toolbarEase` glide. Simulated by growing the visible area
+from 664px to 800px while parked: previously the figure stayed 154px above the
+bottom; now it glides to the same 18px clearance within about four frames, and
+back when the area shrinks. At the top of the page nothing moves (best alignment
+offset 0,0). In Safari and on desktop the canvas never extends, and the output
+is pixel-identical to before.
+
 ### The release point
 
 The headline is released at `max(textReleaseAt, stickySolidEnd)` through the
@@ -556,24 +574,25 @@ exactly 2.000.
 
 ## Loading sequence
 
-The page comes up in two stages, both timed on the script's own frame clock:
+The figure and the headline come in together, timed on the script's own frame
+clock:
 
-1. **0-700ms:** the figure fades in on its own, with its backlight and highlight
-   beams. No letters anywhere: not around it, and not seen through the glass.
-2. **700-1400ms:** the headline and the letter beams fade in. The letters seen
-   through the glass come up at the same rate as the letters around it, because
-   both are drawn by WebGL.
+- **The figure** brightens up from black over 0.7s. It is opaque the whole time,
+  so letters never show through it. Its own backlight and highlight beams come
+  up with it.
+- **The words** slide up into place one after another in reading order, line by
+  line, the way GSAP's SplitText reveals do. Each word rises from behind its own
+  line mask with a quick ease-out. The first starts `introTextDelay` (0.25s) in,
+  each next one `introWordStagger` (0.12s) later, and each takes
+  `introWordDuration` (0.9s). The letter beams come up as the words do.
 
-Previously the figure and the headline faded in together, so while both were
-partly transparent the letters showed through the figure. The figure's fade was
-also a CSS transition on the browser's compositor clock while the rest ran on
-the script's clock. A stall on the first frames (shader compilation, typically)
-could put the two out of step. Both stages now run on one clock, so the letters
-cannot start before the figure is at full opacity.
+The words are revealed in the headline's own texture, so the letters seen through
+the glass reveal in step with the letters around it.
 
-Tested with a controlled clock stepped 70ms at a time: no letter pixel brighter
-than 120 in the first 700ms; letters reach full brightness at 1400ms. After the
-sequence, the frames are pixel-identical to the previous version.
+Measured with a controlled clock stepped 50ms at a time: WE appears at 350ms,
+MAKE at 500ms, RAD at 650ms and SHYT at 750ms; the whole sequence is finished by
+1.35s. (The previous version held the words until the figure was fully in, at
+700ms.) After the sequence, the frames are pixel-identical to before.
 
 The stage's CSS fade (`.dh-stage` opacity transition in block 2) is overridden
 by the script; leave it in place. It still applies if the model fails to load
@@ -923,12 +942,41 @@ scroll is the whole interaction.
 `prefers-reduced-motion` stops the spin, the scroll response and the
 pointer response.
 
+## Safari smoothness
+
+Measured from your recordings on the same iPhone: Firefox updated the hero
+about 56 times a second; Safari about 25-30 even while the figure was simply
+spinning, with longer stalls (83-168ms) at the start of the scroll and where the
+toolbar changed. It isn't Low Power Mode (battery icon white in both). The
+likeliest cause is Safari's translucent bottom bar, which blurs whatever is
+beneath it every frame, here a full-screen animated canvas; Firefox's toolbar
+is opaque.
+
+That can't be switched off from the page, so the GPU load per frame is reduced
+instead. three.js renders the glass's refraction view into a buffer the size of
+the whole canvas, 4x multisampled and mipmapped, every frame, even though the
+scene itself renders into a smaller buffer (`renderScale`). It is now sized to
+the buffer actually being rendered: about 55% of the pixels on a 2x desktop and
+80% on a 3x phone. The glass looks the same; frozen frames differ by under one
+grey level on average, inside the figure only.
+
 ## Mobile quality
 
 Phones use their own values, applied whenever the device reports a coarse
 pointer: `mobileDitherPixelSize` (2.00), `mobileRenderScale` (0.90),
-`mobileMaxPixelRatio` (1.50), `mobileOcclusionScale` (0.26) and
-`mobileRaySamples` (20). Raise `mobileDitherPixelSize` for a chunkier,
+`mobileMaxPixelRatio` (1.50), `mobileOcclusionScale` (0.50) and
+`mobileRaySamples` (20).
+
+**Thin rays on phones.** The light is computed in a buffer far smaller than the
+screen: at the old 0.26 it was about 150 texels across a phone against about 670
+on a desktop. Settings measured in buffer texels (`rayBlur`, `floodRadius`, and
+the letter outline that emits the letter beams) therefore covered about four
+times more of the frame, and beams merged into grey pools. Two changes: the
+buffer on phones is now 0.50, and when a buffer is under 600 texels wide those
+three settings scale down with it, so they cover the same share of the frame as
+on a desktop (desktops from about 1,150px wide are unaffected). Measured on an
+iPhone-sized render, a beam's width at half brightness went from 47 to 34
+device px. Raise `mobileDitherPixelSize` for a chunkier,
 deliberate halftone; lower it for a finer grid. These replace the hardcoded
 phone overrides that were previously not adjustable.
 
