@@ -18,8 +18,8 @@ permissive CORS headers, then copy the URL.
 **4. JS** — Page Settings → Custom Code → Before body tag. Paste
 `webflow-3-script.js` as-is; the module script tags are already in the file.
 
-The pasted file is **minified**: about 37,600 characters against Webflow's
-50,000 limit, leaving roughly 12,400 spare. The `CONFIG` block at the top is kept
+The pasted file is **minified**: about 38,400 characters against Webflow's
+50,000 limit, leaving roughly 11,600 spare. The `CONFIG` block at the top is kept
 exactly as written, so every value is still readable and editable; only the code
 beneath it is compacted. The shaders have their whitespace stripped and the
 JavaScript is run through terser. Nothing about how the code runs changes.
@@ -117,7 +117,7 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Wake-up distance | `activateMargin` | `'75%'` |
 | When the first line starts | `introTextDelay` (seconds after the figure begins) | `0.25` |
 | Gap between lines | `introLineStagger` (seconds) | `0.12` |
-| How long each line's wipe takes | `introLineDuration` (seconds) | `0.90` |
+| How long each line's slide takes | `introLineDuration` (seconds) | `0.90` |
 | Bottom edge roll-off | `bottomFade` (fraction of height) | `0.18` |
 | Letter beam saturation | `textRayGain` | `7.00` |
 | Damp letter beams at centre | `textRayInner` | `0.26` |
@@ -152,6 +152,8 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Arc of the path | `stickyArc` (0 straight, 1 quarter arc) | `1.00` |
 | Slow landing in the corner | `stickyEaseOut` (0 none, 1 arrives at rest) | `0.70` |
 | Toolbar follow on phones | `toolbarEase` (lower = softer; applies when the toolbar collapses) | `0.10` |
+| Toolbar returning, Safari | `toolbarRise` (seconds the parked figure takes to rise with the returning toolbar) | `0.30` |
+| Toolbar follow, toolbar returning, other browsers | `toolbarEaseUp` (lower = softer; used when a browser without a separate large viewport reports its toolbar in steps; Firefox's per-frame reports are followed exactly) | `0.30` |
 | Extra spin mid-transition | `transitionSpin` (1 = none) | `1.60` |
 | Extra rotations during the transition | `transitionTurns` (whole turns) | `2.00` |
 | Put parked figure on axis | `stickyStraighten` | `1.00` |
@@ -161,6 +163,7 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Scroll spin on Z | `stickySpinZ` (roll) | `0.00` |
 | Parked roll | `stickyRotationZ` (radians) | `0.00` |
 | Max transition speed | `stickyMaxRate` (per second) | `3.50` |
+| Transition spring on phones | `stickySpring` (higher = tighter, follows sooner; lower = smoother, trails more) | `26` |
 | Scroll follow | `scrollSmoothing` (0 = raw) | `0.00` |
 | Frame cap on phones | `mobileMaxFps` | `60` |
 | Level the parked figure | `stickyLevel` (0–1) | `1.00` |
@@ -482,11 +485,27 @@ one step. Tested by changing the visible height by 80px in one step while
 docked: the figure glides to the same clearance from the new bottom edge in both
 directions, and the canvas itself does not move or resize.
 
-**Toolbar coming back.** The figure moves up at once when the visible area
-shrinks (the toolbar appearing), so it never dips under the toolbar, and glides
-down with `toolbarEase` when the toolbar collapses. Tested by shrinking the
-visible area in one step while parked: the figure keeps its clearance from the
-first frame (previously it touched the bottom edge before rising).
+**Toolbar coming back.** Browsers report the toolbar in two different ways, and
+the figure now handles each one separately:
+
+- **Firefox** animates its toolbar and reports the new height on every frame.
+  While those reports arrive on consecutive frames, the figure follows them
+  exactly, so it never dips under the toolbar.
+- **Safari** reports the height in steps about 100ms apart: a short slide, a
+  hold of ~5 frames, a single-frame jump, then a slide to the end. Following
+  those steps closely made the figure move, stop and move again. Safari's
+  toolbar always comes all the way back, so as soon as it starts to return the
+  figure now rises to the full height on one smooth curve (`toolbarRise`,
+  0.30s), which stays ahead of Safari's reports. A browser counts as Safari-like
+  when it reports a large viewport height separate from the small one.
+
+Tested by replaying both patterns frame by frame while parked:
+- Safari pattern, 680 → 760px in three steps: the largest one-frame move is
+  9px (27px originally), and the figure no longer stops between steps. It trails
+  the reported edge by up to 8px for a few frames. Safari's bar is a translucent floating pill, so that sits
+  behind glass rather than under an opaque bar.
+- Firefox pattern, 18 one-frame reports: the figure never goes below the
+  toolbar edge (0px).
 
 **Firefox for iOS.** Firefox (and other iOS browsers that embed a plain web view)
 reports no "large viewport" height, so the frame is pinned to the
@@ -593,31 +612,28 @@ clock:
 - **The figure** brightens up from black over 0.7s. It is opaque the whole time,
   so letters never show through it. Its own backlight and highlight beams come
   up with it.
-- **The headline** is wiped into view line by line. The letters are already in
-  place; a black bar slides down off each line, uncovering it from the top of
-  the letterforms to the bottom. On desktop "WE MAKE" and "RAD SHYT" each wipe
-  as one line; on phones, where every word has its own line, each word wipes in
-  turn. The first line starts `introTextDelay` (0.25s) in, each next one
-  `introLineStagger` (0.12s) later, and each wipe takes `introLineDuration`
+- **The headline** slides up into place from behind a mask, line by line, the
+  way GSAP SplitText line reveals do. On desktop "WE MAKE" and "RAD SHYT" each
+  slide as one line; on phones, where every word has its own line, each word
+  slides in turn. The first line starts `introTextDelay` (0.25s) in, each next
+  one `introLineStagger` (0.12s) later, and each takes `introLineDuration`
   (0.9s) with a quick ease-out.
 
-The wipe is applied to the letters, to the letters seen through the glass, and
-to the letter outlines that emit the letter beams, so no light appears around a
-letter before it is uncovered.
+The slide is applied to the letters, to the letters seen through the glass, and
+to the letter outlines that emit the letter beams, so no light or halo appears
+before a letter arrives.
 
 **No outline on phones.** During the intro the still image of the headline is
-now hidden, and WebGL draws the letters itself. Previously the still sat behind
-the WebGL layer, which covered each hidden letter with exactly matching black.
-On a 3x phone the canvas renders at 1.5x and the browser enlarges both layers
-2x, and the enlargement smooths the cover and the letters independently at
-their edges. So each hidden letter leaked a faint outline until it was
-revealed. Reproduced at 3x before the fix; gone after. When the reveal
-finishes, the still image comes back in the same frame; the frames either side
-differ by at most 2 grey levels out of 255.
+hidden and WebGL draws the letters itself. Previously the still sat behind the
+WebGL layer, which covered each hidden letter with exactly matching black. On a
+3x phone the browser enlarges both layers, and smoothing them independently made
+each hidden letter's edge leak through as a faint outline. When the intro
+finishes, the still comes back in the same frame.
 
-Measured with a controlled clock stepped 50ms at a time on desktop: line 1 starts
-uncovering at 300ms and is complete at 800ms; line 2 starts at 400ms and is
-complete at 900ms. After the sequence, the frames are pixel-identical to before.
+Measured with a controlled clock stepped 50ms at a time: the first line starts
+at 300ms and the second at 400ms, and both are in place by about 1.3s. On a 3x
+phone, nothing letter-shaped appears before a line starts, even brightened six
+times. After the sequence, the frames are pixel-identical to before.
 
 The stage's CSS fade (`.dh-stage` opacity transition in block 2) is overridden
 by the script; leave it in place. It still applies if the model fails to load
@@ -967,6 +983,230 @@ scroll is the whole interaction.
 `prefers-reduced-motion` stops the spin, the scroll response and the
 pointer response.
 
+## Safari: the letter glitch at the release
+
+**What your recording showed.** Frame by frame at 60fps: when the scroll
+started, Safari kept redrawing the WebGL picture, but the scroll position the
+script read barely moved, while the page scrolled through almost the whole
+pinned distance. The script was about 10 frames behind the page. So the page
+released the headline (it started scrolling up) while the script still thought
+it was pinned. For about 8 frames the glass figure kept refracting letters at
+the pinned position while the real letters moved away, and the WebGL layer's
+small corrections to the headline landed on the wrong place. That produced
+doubled letters, black letter-shaped holes and a broken-looking figure.
+
+The fix doesn't depend on rendering faster. It makes the decisions that matter
+safe even when the script is behind:
+
+- **Freshest reading.** On phones the script now takes the further-along of the
+  browser's scroll position and Lenis's.
+- **Touch estimate.** On phones the finger is a fresher source than the reported
+  scroll position. While it is down, the page moves with it. After it lifts,
+  iOS momentum decays by 0.998 per millisecond from the finger's release speed
+  (its travel over the last 80ms, plus a 25% margin). The script estimates where
+  the page really is from that. It uses the estimate for the glass-to-chrome
+  change, the beam fade and the hand-off, but never to move the figure.
+- **No sudden reversals.** The glass/chrome amount can rise at once, but it can
+  only fall at 2.5 per second. When the estimate is corrected, the glass fades
+  back instead of switching in one frame.
+
+(This round removed the "look a fifth of a second ahead at the current scroll
+speed" rule. The replay test below showed it caused the glass/chrome pops and
+the repeated switching.)
+
+Once the figure-only render takes over, nothing in the WebGL layer depends on
+where the headline is, so the page can release it at any moment without a glitch.
+
+**Tested** with a real touch swipe (touch events, scrolling and momentum) while
+the script was served a stale scroll position, counting frames where the page
+had released the headline but WebGL had not yet switched to the figure-only
+render:
+
+| Script behind by | Last round | Freshest reading + look-ahead | + touch estimate |
+|---|---|---|---|
+| 150ms | 2 frames | 0 | 0 |
+| 250ms | 1 | 0 | 0 |
+| 400ms | 5 | 0 | 0 |
+| 1.5s (sees nothing until after the release) | 14 | 5 | 0 |
+
+On a slow scroll nothing changes. On a fast swipe the figure turns to chrome
+and hands off a little earlier, during a part of the swipe that lasts a fraction
+of a second.
+
+## What your ?dhdebug recording showed
+
+Read frame by frame from the panel in your screen recording (1,160 frames). The
+panel's numbers were read by matching the panel font character by character.
+
+- **Safari doesn't update the scroll position while your finger drags.** During
+  a fast swipe, `scrollY` stayed at 43 for at least 100ms while your finger moved
+  365px and the headline visibly scrolled away. Then it jumped straight to 545.
+  The figure was driven by that number, so it sat large in the centre while the
+  page moved, then hurried to the corner at full speed. That is the stagger: it
+  stops, then lurches. The script's own output was smooth. Only its input was
+  not.
+- **iOS never tells the page about a touch that starts while the page is still
+  coasting.** After you flicked down and then swiped back up, the script still
+  thought it was coasting from the first flick. It reckoned the page was
+  1,100–1,450px down while it was actually at the top. It stayed chrome for
+  about 0.4s after reaching the centre, then switched to glass. The opaque →
+  transparent jump happened 3 times in the recording.
+- **Last round's replay missed both** because it modelled the scroll position
+  as a constant 60–400ms late. Your phone freezes it, then jumps.
+- **During the large glass render the phone draws ~35–45 frames a second, not
+  60** (frame times of 22–39ms in the panel). Fast motion there is less fluid
+  than in the corner. That is GPU cost, separate from the above.
+
+**Changes (phones only; desktop is unchanged):**
+- **The coasting estimate is dropped as soon as the page contradicts it.** That
+  is when the page turns back by more than 8px, or stops moving the way the
+  finger sent it for 160ms.
+- **The figure follows your finger while it is down.** The finger position is
+  the freshest data available, so the figure uses it, less 24px of touch slop.
+  After the finger lifts, the figure never trails the point where it let go.
+  (Updated after the second recording: between scroll reports the figure now
+  continues at the page's last measured speed. See the next section.)
+- **The figure moves like a damped spring (`stickySpring`).** A report that
+  stalls and then jumps becomes a smooth speed-up and slow-down. The old
+  follower stopped dead, then ran.
+
+The replay now models that input: scroll frozen during the drag, then a jump;
+touch slop; a coast stopped by an unseen touch; an unseen swipe back up.
+
+| | Last round | This round |
+|---|---|---|
+| Frames still chrome after returning to centre | 30 | 0 |
+| Biggest one-frame change in the figure's speed (the lurch) | 26.5px | 13.9px |
+| Figure progress behind the page at worst, fast swipe | 1.00 | 0.78 |
+| Figure progress behind the page at worst, slow drag | 0.10 | 0.14 |
+| Frames with doubled letters at the release | 0 | 0 |
+
+The cost is that during a slow drag the figure trails the page by about 0.04
+of the transition more. Raise `stickySpring` to tighten it, or lower it to
+smooth it further.
+
+## What your second ?dhdebug recording showed (4 Dec)
+
+Read frame by frame from the panel and from its graph (500 frames). The graph
+draws one pixel column per frame, so it gives frame-by-frame values even though
+the numbers only update 10 times a second. `scroll-and-toolbar-steps-from-recording.png`
+shows both findings.
+
+- **Toolbar (blue line).** As the toolbar returns, Safari reports `innerHeight`
+  in steps: a short slide to ~9px, a hold of ~5 frames, a single-frame jump of
+  ~19px, then a slide over ~10 frames to the full 40px. The parked figure
+  followed those steps closely: exactly while they arrived on consecutive
+  frames (the rule added for Firefox), and with a quick ease after a gap. So it
+  moved, stopped for ~5 frames while the toolbar visibly kept moving, then caught
+  up. The figure's position measured from the video matches the panel's
+  `tbOff` within 1px at every sample.
+- **Why it was smooth before the Firefox fix.** The original single ease
+  (`toolbarEase` 0.10, both directions) was slow enough to bridge each ~100ms
+  hold, so the figure kept moving through the steps. The cost was that it
+  trailed the toolbar by up to ~15px, which is the Firefox dip. The Firefox fix
+  made the figure follow the reports closely, and in Safari that meant
+  following the steps.
+- **Scroll (green line).** While the page coasts after a flick, the scroll
+  position the page sees changes only every 6th frame (the green sawtooth), and
+  while the finger first drags it stays frozen for ~8 frames. The figure
+  followed the finger while it was down. After the finger lifted, it followed
+  those 6-frame steps, so it slowed down and sped up again partway through the
+  transition. That is the remaining stagger. The graph's white line (the
+  figure's bottom edge) shows it: per-frame steps of 13, 11, 10, then 15, 21px.
+- **The two staggers have the same cause.** In both, Safari passes the page a new
+  value only about every 100ms: the scroll position while the page coasts, and
+  the viewport height while the toolbar animates. In both, the figure followed
+  those values more tightly than they arrive. The fixes are separate code
+  paths, because the toolbar always finishes its motion and the scroll does not.
+
+**Changes (phones only; desktop is unchanged):**
+- **Toolbar returning, Safari:** one smooth rise of `toolbarRise` seconds to
+  the full toolbar height, ahead of Safari's steps. If a report gets ahead of
+  the curve, the figure catches up over a few frames, never in one. Hiding is
+  still eased (`toolbarEase`). Firefox keeps exact following.
+- **Scroll, between reports:** the figure assumes the page keeps moving at the
+  speed of the last two reports, slowing the way iOS momentum does. It glides
+  onto each new report within ~50ms instead of jumping, and it never moves back
+  unless the reports turn back. On the first report after the drag freeze, the
+  speed the finger let go at is used.
+
+**Replay of the measured pattern** (`replay3`: scroll reported every 6th frame
+and frozen for 8 frames at the start of a drag; the toolbar steps above; and a
+Firefox model with per-frame reports and no separate large viewport):
+
+| | Previous version | This version |
+|---|---|---|
+| Toolbar returns while parked: times the figure stops or slows, then speeds up again | 4 | 0 |
+| Flick back up from the corner: slow-downs then speed-ups | 6 | 0 |
+| Flick down through the transition: slow-downs then speed-ups | 1 | 0 |
+| Toolbar returns while parked: biggest one-frame change in speed | 5.7px | 3.9px |
+| Firefox: furthest below the toolbar edge | 0.7px | 0.7px |
+| Last round's tests: frames still chrome after returning to centre / doubled letters | 0 / 0 | 0 / 0 |
+
+**Trade-off.** If the page is stopped mid-transition by a touch iOS doesn't
+report, the figure can't know until the next report. In the replay it ran
+about 0.12 of the transition past the page, then glided back over about half a
+second. Before, it stopped with the page.
+
+## The replay test and the diagnostic mode
+
+**Why earlier tests missed this.** Earlier rounds tested a headless browser
+scrolling by touch. Its scrolling doesn't behave like an iPhone's, and each
+fix was checked only for the glitch it targeted. This round adds a replay that
+reproduces the iPhone conditions in your recordings, frame by frame at 60fps:
+
+- the script is told a scroll position 60–400ms out of date;
+- the page follows the finger exactly, then coasts with iOS momentum;
+- Safari's toolbar hides on the way down and comes back on the way up,
+  reporting its height in separate steps.
+
+Every version is scored on the same numbers, read from the script's own
+per-frame log.
+
+Previous delivery vs this one. Five swipes, from a long slow drag to a short
+flick, each going down past the dock and then flicking back up to the top:
+
+| | Last round | This round |
+|---|---|---|
+| Largest one-frame glass→chrome jump on the way back to centre | 0.51–0.75 | 0.14–0.28 |
+| Largest one-frame jump on the way down | 0.48–0.98 | 0.16–0.49 |
+| Switches between full render and figure-only render, per round trip | up to 6 (should be 2) | always 2 |
+| Parked figure, largest one-frame move as Safari's toolbar returns | 27px | 9px |
+| Frames with doubled letters at the release | 0 | 0 |
+| Frozen frames at rest, desktop and phone | — | pixel-identical |
+
+**What caused each problem.** The replay reproduced each of these.
+- **Opaque → transparent jump on the way back to centre.** On an upward flick,
+  the touch estimate stayed frozen at the point where the finger lifted, for
+  2.5 seconds. During that time the script believed the page was still down
+  near the corner, so the figure stayed chrome. When the estimate expired, the
+  figure switched to glass in one frame.
+- **Jumps on the way down, and switching back and forth.** The "look ahead at
+  current scroll speed" rule amplified every uneven scroll report into a spike.
+  Each spike flipped the figure to chrome and between the two render modes,
+  then back. Removed.
+- **Jagged rise as the toolbar returns.** The previous rule jumped the figure
+  by each whole step Safari reported (see "Toolbar coming back" above).
+
+**On-device diagnostic.** One part can only be confirmed on your iPhone: the
+up-and-down stagger during the transition. The replay can't tell whether Safari
+reports its scroll and toolbar the way it models them, so the script now has a
+diagnostic mode. Add `?dhdebug` to the page address, e.g.
+`https://radshyt.webflow.io/?dhdebug`.
+
+- A panel at the top left shows what the script sees on every frame: scroll
+  position, Lenis, touch estimate, visible height, toolbar offset, progress,
+  glass amount, render mode and the figure's bottom edge.
+- Below the numbers is a graph of the last 3 seconds:
+  - white: the figure's bottom edge;
+  - blue: the visible bottom (the toolbar edge);
+  - red: glass→chrome amount;
+  - yellow: figure-only mode;
+  - green: the touch estimate's lead.
+- A stagger shows as a white line that steps or reverses.
+- **Tap the panel** to save the last 30 seconds as a `.json` file to Files.
+- Without `?dhdebug` nothing is added and nothing runs.
+
 ## Safari smoothness
 
 Measured from your recordings on the same iPhone: Firefox updated the hero
@@ -993,10 +1233,30 @@ the light pass uses, are generated only on frames that compute light. Late in
 the transition a phone frame is now about 30% cheaper. Nothing visible changes:
 frozen frames are pixel-identical.
 
+## Mobile sharpness
+
+On a 3x iPhone the canvas renders at 1.5x and the browser enlarges it 2x. The
+enlargement used to be smooth, which blurred the dither cells and the figure's
+edges, and the scene inside was rendered at 0.9 of the canvas on top of that.
+Two changes:
+
+- **Pixel-exact enlargement.** When the canvas is an exact fraction of the screen
+  (1.5x on a 3x phone), it is enlarged pixel for pixel. Every dither cell lands
+  as a crisp 2x2 block and edges stay sharp. It costs nothing, and it also
+  removes the edge leak behind the intro outline. Phones at 2x and desktops
+  render at full density already and are unaffected.
+- **`mobileRenderScale` 1.00** (was 0.90): the scene renders at the canvas's own
+  resolution.
+
+Measured at iPhone size, a frame at rest costs about 5% more; late in the
+transition it is slightly cheaper than before. Rendering the whole canvas at 3x
+was also measured: about 76% more per frame, so it isn't used.
+`mobile-resolution-before-after.png` compares the two at actual device pixels.
+
 ## Mobile quality
 
 Phones use their own values, applied whenever the device reports a coarse
-pointer: `mobileDitherPixelSize` (2.00), `mobileRenderScale` (0.90),
+pointer: `mobileDitherPixelSize` (2.00), `mobileRenderScale` (1.00),
 `mobileMaxPixelRatio` (1.50), `mobileOcclusionScale` (0.32) and
 `mobileRaySamples` (20).
 
