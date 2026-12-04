@@ -18,8 +18,8 @@ permissive CORS headers, then copy the URL.
 **4. JS** — Page Settings → Custom Code → Before body tag. Paste
 `webflow-3-script.js` as-is; the module script tags are already in the file.
 
-The pasted file is **minified**: about 37,300 characters against Webflow's
-50,000 limit, leaving roughly 12,700 spare. The `CONFIG` block at the top is kept
+The pasted file is **minified**: about 37,600 characters against Webflow's
+50,000 limit, leaving roughly 12,400 spare. The `CONFIG` block at the top is kept
 exactly as written, so every value is still readable and editable; only the code
 beneath it is compacted. The shaders have their whitespace stripped and the
 JavaScript is run through terser. Nothing about how the code runs changes.
@@ -115,9 +115,9 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Portrait beam scale | `portraitBeamScale` | `0.30` |
 
 | Wake-up distance | `activateMargin` | `'75%'` |
-| When the first word starts | `introTextDelay` (seconds after the figure begins) | `0.25` |
-| Gap between words | `introWordStagger` (seconds) | `0.12` |
-| How long each word takes | `introWordDuration` (seconds) | `0.90` |
+| When the first line starts | `introTextDelay` (seconds after the figure begins) | `0.25` |
+| Gap between lines | `introLineStagger` (seconds) | `0.12` |
+| How long each line's wipe takes | `introLineDuration` (seconds) | `0.90` |
 | Bottom edge roll-off | `bottomFade` (fraction of height) | `0.18` |
 | Letter beam saturation | `textRayGain` | `7.00` |
 | Damp letter beams at centre | `textRayInner` | `0.26` |
@@ -151,7 +151,7 @@ ditherHero.set({ rayIntensity: 2.6, spinSpeed: 0.4 });
 | Ease-in on the move | `stickyEaseIn` (1 = none) | `1.00` |
 | Arc of the path | `stickyArc` (0 straight, 1 quarter arc) | `1.00` |
 | Slow landing in the corner | `stickyEaseOut` (0 none, 1 arrives at rest) | `0.70` |
-| Toolbar follow on phones | `toolbarEase` (lower = softer) | `0.10` |
+| Toolbar follow on phones | `toolbarEase` (lower = softer; applies when the toolbar collapses) | `0.10` |
 | Extra spin mid-transition | `transitionSpin` (1 = none) | `1.60` |
 | Extra rotations during the transition | `transitionTurns` (whole turns) | `2.00` |
 | Put parked figure on axis | `stickyStraighten` | `1.00` |
@@ -482,20 +482,33 @@ one step. Tested by changing the visible height by 80px in one step while
 docked: the figure glides to the same clearance from the new bottom edge in both
 directions, and the canvas itself does not move or resize.
 
+**Toolbar coming back.** The figure moves up at once when the visible area
+shrinks (the toolbar appearing), so it never dips under the toolbar, and glides
+down with `toolbarEase` when the toolbar collapses. Tested by shrinking the
+visible area in one step while parked: the figure keeps its clearance from the
+first frame (previously it touched the bottom edge before rising).
+
 **Firefox for iOS.** Firefox (and other iOS browsers that embed a plain web view)
-reports no "large viewport" height, so at load the frame is pinned to the
+reports no "large viewport" height, so the frame is pinned to the
 toolbar-visible height. When its toolbar collapses, the visible area grows past
 that frame. The parked figure used to stay where it was, about 135 CSS px above
-the new bottom edge. Now the WebGL canvas extends below the frame when that
-happens (it only grows, so a toolbar bouncing back doesn't reallocate it again),
-and the projection extends with it. The hero's layout, the headline and every
+the new bottom edge. The WebGL canvas now extends below the frame, and the
+projection extends with it.
+
+The canvas is sized for this **once, at load**: browsers that report no
+difference between their small and large viewport heights (Safari does report
+one) get a canvas as tall as the largest possible visible area. An earlier
+version grew the canvas only when the visible area outgrew it. Firefox collapses
+its toolbar as an animation that fires a series of resize events, and each step
+reallocated every render buffer, right as the transition started: in a simulated
+collapse, 17 full reallocations. That was the stagger. Now there are none. The hero's layout, the headline and every
 size stay exactly as they were. The parked figure follows the true visible
 bottom with the same `toolbarEase` glide. Simulated by growing the visible area
 from 664px to 800px while parked: previously the figure stayed 154px above the
 bottom; now it glides to the same 18px clearance within about four frames, and
-back when the area shrinks. At the top of the page nothing moves (best alignment
-offset 0,0). In Safari and on desktop the canvas never extends, and the output
-is pixel-identical to before.
+holds that clearance from the first frame when the area shrinks back. At the top
+of the page nothing changes at all (0 pixels). In Safari and on desktop the
+canvas never extends, and the output is pixel-identical to before.
 
 ### The release point
 
@@ -580,19 +593,31 @@ clock:
 - **The figure** brightens up from black over 0.7s. It is opaque the whole time,
   so letters never show through it. Its own backlight and highlight beams come
   up with it.
-- **The words** slide up into place one after another in reading order, line by
-  line, the way GSAP's SplitText reveals do. Each word rises from behind its own
-  line mask with a quick ease-out. The first starts `introTextDelay` (0.25s) in,
-  each next one `introWordStagger` (0.12s) later, and each takes
-  `introWordDuration` (0.9s). The letter beams come up as the words do.
+- **The headline** is wiped into view line by line. The letters are already in
+  place; a black bar slides down off each line, uncovering it from the top of
+  the letterforms to the bottom. On desktop "WE MAKE" and "RAD SHYT" each wipe
+  as one line; on phones, where every word has its own line, each word wipes in
+  turn. The first line starts `introTextDelay` (0.25s) in, each next one
+  `introLineStagger` (0.12s) later, and each wipe takes `introLineDuration`
+  (0.9s) with a quick ease-out.
 
-The words are revealed in the headline's own texture, so the letters seen through
-the glass reveal in step with the letters around it.
+The wipe is applied to the letters, to the letters seen through the glass, and
+to the letter outlines that emit the letter beams, so no light appears around a
+letter before it is uncovered.
 
-Measured with a controlled clock stepped 50ms at a time: WE appears at 350ms,
-MAKE at 500ms, RAD at 650ms and SHYT at 750ms; the whole sequence is finished by
-1.35s. (The previous version held the words until the figure was fully in, at
-700ms.) After the sequence, the frames are pixel-identical to before.
+**No outline on phones.** During the intro the still image of the headline is
+now hidden, and WebGL draws the letters itself. Previously the still sat behind
+the WebGL layer, which covered each hidden letter with exactly matching black.
+On a 3x phone the canvas renders at 1.5x and the browser enlarges both layers
+2x, and the enlargement smooths the cover and the letters independently at
+their edges. So each hidden letter leaked a faint outline until it was
+revealed. Reproduced at 3x before the fix; gone after. When the reveal
+finishes, the still image comes back in the same frame; the frames either side
+differ by at most 2 grey levels out of 255.
+
+Measured with a controlled clock stepped 50ms at a time on desktop: line 1 starts
+uncovering at 300ms and is complete at 800ms; line 2 starts at 400ms and is
+complete at 900ms. After the sequence, the frames are pixel-identical to before.
 
 The stage's CSS fade (`.dh-stage` opacity transition in block 2) is overridden
 by the script; leave it in place. It still applies if the model fails to load
@@ -960,11 +985,19 @@ the buffer actually being rendered: about 55% of the pixels on a 2x desktop and
 80% on a 3x phone. The glass looks the same; frozen frames differ by under one
 grey level on average, inside the figure only.
 
+The light pass was also running when nothing needed it. With `rayCursorShift`
+above 0, the rays were recomputed every frame, including after the beams had
+faded to nothing during the transition (the last quarter of it on phones). They
+now stop once the beams are invisible, and the scene's blur levels, which only
+the light pass uses, are generated only on frames that compute light. Late in
+the transition a phone frame is now about 30% cheaper. Nothing visible changes:
+frozen frames are pixel-identical.
+
 ## Mobile quality
 
 Phones use their own values, applied whenever the device reports a coarse
 pointer: `mobileDitherPixelSize` (2.00), `mobileRenderScale` (0.90),
-`mobileMaxPixelRatio` (1.50), `mobileOcclusionScale` (0.50) and
+`mobileMaxPixelRatio` (1.50), `mobileOcclusionScale` (0.32) and
 `mobileRaySamples` (20).
 
 **Thin rays on phones.** The light is computed in a buffer far smaller than the
@@ -972,11 +1005,24 @@ screen: at the old 0.26 it was about 150 texels across a phone against about 670
 on a desktop. Settings measured in buffer texels (`rayBlur`, `floodRadius`, and
 the letter outline that emits the letter beams) therefore covered about four
 times more of the frame, and beams merged into grey pools. Two changes: the
-buffer on phones is now 0.50, and when a buffer is under 600 texels wide those
+buffer on phones is now 0.32, and when a buffer is under 600 texels wide those
 three settings scale down with it, so they cover the same share of the frame as
-on a desktop (desktops from about 1,150px wide are unaffected). Measured on an
-iPhone-sized render, a beam's width at half brightness went from 47 to 34
-device px. Raise `mobileDitherPixelSize` for a chunkier,
+on a desktop (desktops from about 1,150px wide are unaffected).
+
+Measured on an iPhone-sized render (beam width at half brightness, and frame
+time relative to the build before the change):
+
+| Phone light buffer | Beam width | Frame time |
+|---|---|---|
+| 0.26, no scaling (before) | 47 px | baseline |
+| 0.26 + scaling | 42 px | 9% faster |
+| 0.32 + scaling (default) | 39 px | 5% faster |
+| 0.50 + scaling | 34 px | about 20% slower |
+
+0.50 was briefly the default and made phones noticeably slower, so it is 0.32
+now. Raise it if you prefer thinner beams to frame rate. Fewer ray samples would
+also save time, but 14 samples brought back half again as much ripple along the
+beams as 20, so `mobileRaySamples` stays at 20. Raise `mobileDitherPixelSize` for a chunkier,
 deliberate halftone; lower it for a finer grid. These replace the hardcoded
 phone overrides that were previously not adjustable.
 
